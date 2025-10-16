@@ -7,58 +7,237 @@ import {
   TouchableOpacity,
   FlatList,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
-import { SelectedDevice } from 'types/index';
 import { Device } from 'react-native-ble-plx';
+import { BleService } from 'services/ble-plx-service';
 
 const HomeScreen = () => {
-  // Mock state
-  const [isScanning, setIsScanning] = useState(false);
-	const [device, setDevice] = useState<Device | null>(null);
-  const [devices, setDevices] = useState<Device[]>([]);
-  const [selectedDevice, setSelectedDevice] = useState<SelectedDevice | null>(null);
+  const [device, setDevice] = useState<Device | null>(null);
+  const [percentage, setPercentage] = useState(0);
+  const [isConnecting, setIsConnecting] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
-  const [updateProgress, setUpdateProgress] = useState(0);
-	const [bluetoothEnabled, setBluetoothEnabled] = useState<boolean | null>(null);
-	const [percentage, setPercentage] = useState(0);
+  const [isScanning, setIsScanning] = useState(false);
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [bluetoothEnabled, setBluetoothEnabled] = useState<boolean | null>(null);
 
   // Refs for timeouts
-	const scanTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	
-	// Function to check if device is a duplicate in our list
-	const isDuplicateDevice = (devices: Device[], nextDevice: Device) =>
-    	devices.findIndex((device) => nextDevice.id === device.id) > -1;
-	
-	// Sorted devices - sort by signal strength (stronger first) and then by name
-	const sortedDevices = useMemo(() => {
-		return [...devices].sort((a, b) => {
-			// First prioritize connected device
-			if (device) {
-				if (a.id === device.id) return -1;
-				if (b.id === device.id) return 1;
-			}
-			
-			// Then sort by signal strength (RSSI)
-			// Note: RSSI is negative, so higher values (closer to 0) are stronger
-			const rssiA = a.rssi || -100;
-			const rssiB = b.rssi || -100;
-			
-			if (rssiA !== rssiB) {
-				return rssiB - rssiA; // Stronger signal first
-			}
-			
-			// If signal strength is equal, sort by name
-			const nameA = (a.name || a.localName || '').toLowerCase();
-			const nameB = (b.name || b.localName || '').toLowerCase();
-			
-			// Devices with names come first
-			if (nameA && !nameB) return -1;
-			if (!nameA && nameB) return 1;
-			
-			// Then alphabetically
-			return nameA.localeCompare(nameB);
-		});
-	}, [devices, device]);
+  const scanTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Function to check if device is a duplicate in our list
+  const isDuplicateDevice = (devices: Device[], nextDevice: Device) =>
+    devices.findIndex((device) => nextDevice.id === device.id) > -1;
+
+  // Sorted devices - sort by signal strength (stronger first) and then by name
+  const sortedDevices = useMemo(() => {
+    return [...devices].sort((a, b) => {
+      // First prioritize connected device
+      if (device) {
+        if (a.id === device.id) return -1;
+        if (b.id === device.id) return 1;
+      }
+
+      // Then sort by signal strength (RSSI)
+      // Note: RSSI is negative, so higher values (closer to 0) are stronger
+      const rssiA = a.rssi || -100;
+      const rssiB = b.rssi || -100;
+
+      if (rssiA !== rssiB) {
+        return rssiB - rssiA; // Stronger signal first
+      }
+
+      // If signal strength is equal, sort by name
+      const nameA = (a.name || a.localName || '').toLowerCase();
+      const nameB = (b.name || b.localName || '').toLowerCase();
+
+      // Devices with names come first
+      if (nameA && !nameB) return -1;
+      if (!nameA && nameB) return 1;
+
+      // Then alphabetically
+      return nameA.localeCompare(nameB);
+    });
+  }, [devices, device]);
+
+  useEffect(() => {
+    async function setupBle() {
+      console.log('App: useEffect setupBle started.');
+      try {
+        // Request permissions first
+        console.log('App: Requesting permissions...');
+        const permissionsGranted = await BleService.requestPermissions();
+        console.log('App: BLE permissions status:', permissionsGranted);
+
+        if (!permissionsGranted) {
+          Alert.alert(
+            'Permission Required',
+            'Bluetooth permissions are required for this app',
+            [{ text: 'OK' }]
+          );
+          return;
+        }
+
+        // Now check if Bluetooth is enabled
+        console.log('App: Checking initial Bluetooth state...');
+        const isEnabled = await BleService.checkBluetoothEnabled();
+        console.log('App: Initial Bluetooth check result:', isEnabled);
+        setBluetoothEnabled(isEnabled);
+
+        if (!isEnabled) {
+          Alert.alert(
+            'Bluetooth Required',
+            'Please enable Bluetooth to use this app',
+            [{ text: 'OK' }]
+          );
+        }
+      } catch (error) {
+        console.error('Failed to initialize BLE:', error);
+        Alert.alert('Bluetooth Error', 'Failed to initialize Bluetooth services');
+      }
+    }
+
+    setupBle();
+
+    // Clean up when component unmounts
+    return () => {
+      if (scanTimeoutRef.current) {
+        clearTimeout(scanTimeoutRef.current);
+        scanTimeoutRef.current = null;
+      }
+
+      // Stop any ongoing scan
+      try {
+        BleService.stopScan();
+      } catch (error) {
+        console.error('Error during cleanup:', error);
+      }
+
+      console.log('Cleanup: Stopped scan and cleared timeouts.');
+    };
+  }, []);
+
+  // Start scanning for devices
+  const startScan = async () => {
+    console.log('App: startScan function called.');
+    try {
+      // Check if Bluetooth is enabled
+      const isBluetoothEnabled = await BleService.checkBluetoothEnabled();
+      setBluetoothEnabled(isBluetoothEnabled);
+
+      if (!isBluetoothEnabled) {
+        console.log('Bluetooth is not enabled');
+        Alert.alert(
+          'Bluetooth Required',
+          'Please enable Bluetooth to scan for devices',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+
+      // Clear current device list before starting new scan
+      setDevices([]);
+      setIsScanning(true);
+
+      console.log('App: Starting BLE scan...');
+
+      // Start scanning with a callback for found devices
+      BleService.scanForDevices(
+        null, // No name filter - show all devices
+        (discoveredDevice) => {
+          console.log('Device found:', discoveredDevice.name || discoveredDevice.localName || 'Unknown');
+
+          // Add to state if not a duplicate
+          setDevices(prevDevices => {
+            if (!isDuplicateDevice(prevDevices, discoveredDevice)) {
+              return [...prevDevices, discoveredDevice];
+            }
+            return prevDevices;
+          });
+        },
+        // Callback when scan completes
+        () => {
+          console.log('Scan complete');
+          setIsScanning(false);
+        }
+      );
+
+      // Also set a backup timeout to update UI if the callback fails
+      scanTimeoutRef.current = setTimeout(() => {
+        setIsScanning(false);
+      }, 16000);
+
+    } catch (error) {
+      console.error('App: Scan error:', error);
+      Alert.alert('Scan Failed', 'Could not start scanning for devices.');
+      setIsScanning(false);
+    }
+  };
+
+  // Stop scanning for devices
+  const stopScan = () => {
+    console.log('App: stopScan function called.');
+
+    if (scanTimeoutRef.current) {
+      clearTimeout(scanTimeoutRef.current);
+      scanTimeoutRef.current = null;
+    }
+
+    try {
+      BleService.stopScan();
+      console.log('App: Scan stopped');
+    } catch (error) {
+      console.error('App: Stop scan error:', error);
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  // Connect to selected device
+  const connectToDevice = async (selectedDevice: Device) => {
+    // Stop scanning before connecting
+    if (isScanning) {
+      console.log('Stopping scan before connecting...');
+      stopScan();
+    }
+
+    try {
+      setIsConnecting(true);
+      console.log('Connecting to device:', selectedDevice.name || selectedDevice.localName || 'Unknown Device');
+
+      const connectedDevice = await BleService.connectToDevice(selectedDevice);
+      console.log('Connected to device:', connectedDevice.id);
+
+      // Log all services and characteristics
+      console.log('Discovering services...');
+      const services = await connectedDevice.services();
+      console.log('Found services:', services.map(service => ({
+        uuid: service.uuid,
+        isPrimary: service.isPrimary
+      })));
+
+      // Log characteristics for each service
+      for (const service of services) {
+        console.log(`\nService: ${service.uuid}`);
+        const characteristics = await service.characteristics();
+        console.log('Characteristics:', characteristics.map(char => ({
+          uuid: char.uuid,
+          isReadable: char.isReadable,
+          isWritableWithResponse: char.isWritableWithResponse,
+          isWritableWithoutResponse: char.isWritableWithoutResponse,
+          isNotifiable: char.isNotifiable,
+          isIndicatable: char.isIndicatable
+        })));
+      }
+
+      setDevice(connectedDevice);
+      Alert.alert('Success', 'Successfully connected to device');
+    } catch (error) {
+      console.error('Connection error:', error);
+      Alert.alert('Connection Failed', 'Could not connect to the device. Please try again.');
+    } finally {
+      setIsConnecting(false);
+    }
+  };
 
   // Render device item for the list
   const renderDeviceItem = ({ item }: { item: Device }) => {
@@ -69,7 +248,8 @@ const HomeScreen = () => {
     return (
       <TouchableOpacity
         style={[styles.deviceItem, device?.id === item.id && styles.connectedDeviceItem]}
-        onPress={() => {}}
+        disabled={isConnecting || isUpdating}
+        onPress={() => connectToDevice(item)}
       >
         <View style={styles.deviceItemContent}>
           <Text style={styles.deviceName}>{item.name || item.localName || 'Unknown Device'}</Text>
@@ -100,7 +280,6 @@ const HomeScreen = () => {
       </TouchableOpacity>
     );
   };
-
   // Render the device list header
   const renderListHeader = () => (
     <View style={styles.listContent}>
@@ -126,7 +305,7 @@ const HomeScreen = () => {
         <View style={styles.controlRow}>
           <TouchableOpacity
             style={[styles.primaryButton, (isScanning || isUpdating) && styles.disabledButton]}
-            onPress={() => {}}
+            onPress={() => { }}
             disabled={isScanning || isUpdating}
           >
             <Text style={styles.buttonText}>
@@ -138,7 +317,7 @@ const HomeScreen = () => {
           {isScanning && (
             <TouchableOpacity
               style={styles.secondaryButton}
-              onPress={() => {}}
+              onPress={() => { }}
             >
               <Text style={styles.buttonText}>Stop</Text>
             </TouchableOpacity>
@@ -206,7 +385,7 @@ const HomeScreen = () => {
           <View style={styles.actionButtons}>
             <TouchableOpacity
               style={[styles.primaryButton, isUpdating && styles.disabledButton]}
-              onPress={() => {}}
+              onPress={() => { }}
               disabled={isUpdating}
             >
               <Text style={styles.buttonText}>
@@ -217,7 +396,7 @@ const HomeScreen = () => {
 
             <TouchableOpacity
               style={[styles.dangerButton, isUpdating && styles.disabledButton]}
-              onPress={() => {}}
+              onPress={() => { }}
               disabled={isUpdating}
             >
               <Text style={styles.buttonText}>Disconnect</Text>
@@ -336,7 +515,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
-    marginRight: 8,
   },
   secondaryButton: {
     backgroundColor: '#6c757d',
@@ -345,6 +523,7 @@ const styles = StyleSheet.create({
     width: 80,
     alignItems: 'center',
     justifyContent: 'center',
+    marginLeft: 8,
   },
   dangerButton: {
     flex: 1,
