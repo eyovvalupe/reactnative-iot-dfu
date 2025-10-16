@@ -1,0 +1,541 @@
+import React, { useState, useRef, useMemo, useEffect } from 'react';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  FlatList,
+  ActivityIndicator,
+} from 'react-native';
+import { SelectedDevice } from 'types/index';
+import { Device } from 'react-native-ble-plx';
+
+const HomeScreen = () => {
+  // Mock state
+  const [isScanning, setIsScanning] = useState(false);
+	const [device, setDevice] = useState<Device | null>(null);
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [selectedDevice, setSelectedDevice] = useState<SelectedDevice | null>(null);
+  const [isUpdating, setIsUpdating] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState(0);
+	const [bluetoothEnabled, setBluetoothEnabled] = useState<boolean | null>(null);
+	const [percentage, setPercentage] = useState(0);
+
+  // Refs for timeouts
+	const scanTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	
+	// Function to check if device is a duplicate in our list
+	const isDuplicateDevice = (devices: Device[], nextDevice: Device) =>
+    	devices.findIndex((device) => nextDevice.id === device.id) > -1;
+	
+	// Sorted devices - sort by signal strength (stronger first) and then by name
+	const sortedDevices = useMemo(() => {
+		return [...devices].sort((a, b) => {
+			// First prioritize connected device
+			if (device) {
+				if (a.id === device.id) return -1;
+				if (b.id === device.id) return 1;
+			}
+			
+			// Then sort by signal strength (RSSI)
+			// Note: RSSI is negative, so higher values (closer to 0) are stronger
+			const rssiA = a.rssi || -100;
+			const rssiB = b.rssi || -100;
+			
+			if (rssiA !== rssiB) {
+				return rssiB - rssiA; // Stronger signal first
+			}
+			
+			// If signal strength is equal, sort by name
+			const nameA = (a.name || a.localName || '').toLowerCase();
+			const nameB = (b.name || b.localName || '').toLowerCase();
+			
+			// Devices with names come first
+			if (nameA && !nameB) return -1;
+			if (!nameA && nameB) return 1;
+			
+			// Then alphabetically
+			return nameA.localeCompare(nameB);
+		});
+	}, [devices, device]);
+
+  // Render device item for the list
+  const renderDeviceItem = ({ item }: { item: Device }) => {
+    // Calculate signal strength level (0-4)
+    const rssi = item.rssi || -100;
+    const signalLevel = rssi > -60 ? 4 : rssi > -70 ? 3 : rssi > -80 ? 2 : rssi > -90 ? 1 : 0;
+
+    return (
+      <TouchableOpacity
+        style={[styles.deviceItem, device?.id === item.id && styles.connectedDeviceItem]}
+        onPress={() => {}}
+      >
+        <View style={styles.deviceItemContent}>
+          <Text style={styles.deviceName}>{item.name || item.localName || 'Unknown Device'}</Text>
+          <Text style={styles.deviceId}>ID: {item.id}</Text>
+          <View style={styles.deviceDetails}>
+            <View style={styles.signalContainer}>
+              <Text style={styles.deviceRssi}>{rssi} dBm</Text>
+              <View style={styles.signalStrength}>
+                {[...Array(5)].map((_, i) => (
+                  <View
+                    key={i}
+                    style={[
+                      styles.signalBar,
+                      i < signalLevel ? styles.signalBarActive : styles.signalBarInactive,
+                      { height: 3 + (i * 2) }
+                    ]}
+                  />
+                ))}
+              </View>
+            </View>
+            {device?.id === item.id && (
+              <View style={styles.connectedIndicator}>
+                <Text style={styles.connectedText}>Connected</Text>
+              </View>
+            )}
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  // Render the device list header
+  const renderListHeader = () => (
+    <View style={styles.listContent}>
+      <Text style={styles.title}>BLE Firmware Update</Text>
+
+      {/* Bluetooth Status Indicator */}
+      <View style={styles.statusCard}>
+        <Text style={styles.statusLabel}>Bluetooth Status</Text>
+        <View style={[
+          styles.statusIndicator,
+          bluetoothEnabled ? styles.statusEnabled : styles.statusDisabled
+        ]}>
+          <Text style={styles.statusText}>
+            {bluetoothEnabled === null ? 'Unknown' : bluetoothEnabled ? 'Enabled' : 'Disabled'}
+          </Text>
+        </View>
+      </View>
+
+      {/* Scan Controls */}
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Available Devices</Text>
+
+        <View style={styles.controlRow}>
+          <TouchableOpacity
+            style={[styles.primaryButton, (isScanning || isUpdating) && styles.disabledButton]}
+            onPress={() => {}}
+            disabled={isScanning || isUpdating}
+          >
+            <Text style={styles.buttonText}>
+              {isScanning ? 'Scanning...' : 'Scan for Devices'}
+            </Text>
+            {isScanning && <ActivityIndicator size="small" color="#fff" style={styles.activityIndicator} />}
+          </TouchableOpacity>
+
+          {isScanning && (
+            <TouchableOpacity
+              style={styles.secondaryButton}
+              onPress={() => {}}
+            >
+              <Text style={styles.buttonText}>Stop</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {devices.length > 0 && (
+          <View style={styles.listHeader}>
+            <Text style={styles.listHeaderText}>
+              Devices sorted by signal strength
+            </Text>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+
+  // Render Empty component when no devices
+  const renderEmptyComponent = () => {
+    if (devices.length === 0 && !isScanning) {
+      return (
+        <View style={styles.emptyState}>
+          <Text style={styles.emptyStateText}>No devices found</Text>
+          <Text style={styles.emptyStateSubtext}>Tap "Scan for Devices" to begin searching</Text>
+        </View>
+      );
+    }
+    return null;
+  };
+
+  // Render device info and firmware section at the bottom
+  const renderListFooter = () => (
+    device ? (
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Connected Device</Text>
+
+        <View style={styles.connectedDeviceInfo}>
+          <Text style={styles.deviceInfoLabel}>Name:</Text>
+          <Text style={styles.deviceInfoValue}>{device.name || device.localName || 'Unknown'}</Text>
+        </View>
+
+        <View style={styles.connectedDeviceInfo}>
+          <Text style={styles.deviceInfoLabel}>ID:</Text>
+          <Text style={styles.deviceInfoValue}>{device.id}</Text>
+        </View>
+
+        <View style={styles.connectedDeviceInfo}>
+          <Text style={styles.deviceInfoLabel}>Signal:</Text>
+          <Text style={styles.deviceInfoValue}>{device.rssi || '-'} dBm</Text>
+        </View>
+
+        {/* Firmware Update Section */}
+        <View style={styles.firmwareSection}>
+          <Text style={styles.firmwareSectionTitle}>Firmware Update</Text>
+
+          {isUpdating && (
+            <View style={styles.progressContainer}>
+              <Text style={styles.progressText}>{percentage}%</Text>
+              <View style={styles.progressBar}>
+                <View style={[styles.progressFill, { width: `${percentage}%` }]} />
+              </View>
+            </View>
+          )}
+
+          <View style={styles.actionButtons}>
+            <TouchableOpacity
+              style={[styles.primaryButton, isUpdating && styles.disabledButton]}
+              onPress={() => {}}
+              disabled={isUpdating}
+            >
+              <Text style={styles.buttonText}>
+                {isUpdating ? 'Updating...' : 'Update Firmware'}
+              </Text>
+              {isUpdating && <ActivityIndicator size="small" color="#fff" style={styles.activityIndicator} />}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.dangerButton, isUpdating && styles.disabledButton]}
+              onPress={() => {}}
+              disabled={isUpdating}
+            >
+              <Text style={styles.buttonText}>Disconnect</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    ) : null
+  );
+
+  return (
+    <SafeAreaProvider style={styles.container}>
+      <FlatList
+        style={styles.flatList}
+        contentContainerStyle={styles.contentContainer}
+        data={device ? [] : sortedDevices}
+        renderItem={renderDeviceItem}
+        keyExtractor={(item) => item.id}
+        ListHeaderComponent={renderListHeader}
+        ListEmptyComponent={renderEmptyComponent}
+        ListFooterComponent={renderListFooter}
+      />
+    </SafeAreaProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#f8f9fa',
+  },
+  flatList: {
+    flex: 1,
+  },
+  contentContainer: {
+    padding: 16,
+    paddingTop: 60,
+  },
+  listContent: {
+    marginBottom: 16,
+  },
+  title: {
+    fontSize: 28,
+    fontWeight: 'bold',
+    marginBottom: 24,
+    textAlign: 'center',
+    color: '#0A2463',
+  },
+
+  // Cards
+  card: {
+    backgroundColor: 'white',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  cardTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginBottom: 16,
+    color: '#0A2463',
+  },
+
+  // Status Card
+  statusCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'white',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  statusLabel: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#0A2463',
+  },
+  statusIndicator: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+  },
+  statusEnabled: {
+    backgroundColor: '#28a745',
+  },
+  statusDisabled: {
+    backgroundColor: '#dc3545',
+  },
+  statusText: {
+    color: 'white',
+    fontWeight: 'bold',
+    fontSize: 14,
+  },
+
+  // Controls
+  controlRow: {
+    flexDirection: 'row',
+    marginBottom: 16,
+  },
+  primaryButton: {
+    flex: 1,
+    backgroundColor: '#3490dc',
+    borderRadius: 8,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    marginRight: 8,
+  },
+  secondaryButton: {
+    backgroundColor: '#6c757d',
+    borderRadius: 8,
+    height: 48,
+    width: 80,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dangerButton: {
+    flex: 1,
+    backgroundColor: '#dc3545',
+    borderRadius: 8,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 8,
+  },
+  disabledButton: {
+    backgroundColor: '#b5b5b5',
+  },
+  buttonText: {
+    color: 'white',
+    fontWeight: '600',
+    fontSize: 16,
+  },
+  activityIndicator: {
+    marginLeft: 8,
+  },
+
+  // Empty State
+  emptyState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    backgroundColor: 'white',
+    borderRadius: 12,
+    marginBottom: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  emptyStateText: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#6c757d',
+    marginBottom: 8,
+  },
+  emptyStateSubtext: {
+    fontSize: 14,
+    color: '#6c757d',
+    textAlign: 'center',
+  },
+
+  // Device List
+  deviceListContainer: {
+    maxHeight: 300,
+  },
+  listHeader: {
+    backgroundColor: '#f0f4f8',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 4,
+    marginBottom: 8,
+  },
+  listHeaderText: {
+    fontSize: 12,
+    color: '#6c757d',
+    fontWeight: '500',
+  },
+  deviceList: {
+    width: '100%',
+  },
+  deviceListContent: {
+    paddingBottom: 8,
+  },
+  deviceItem: {
+    padding: 14,
+    marginBottom: 8,
+    backgroundColor: 'white',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+  },
+  connectedDeviceItem: {
+    borderColor: '#3490dc',
+    borderWidth: 2,
+  },
+  deviceItemContent: {
+    flex: 1,
+  },
+  deviceName: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#333',
+    marginBottom: 4,
+  },
+  deviceId: {
+    fontSize: 14,
+    color: '#6c757d',
+    marginBottom: 8,
+  },
+  deviceDetails: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  deviceRssi: {
+    fontSize: 14,
+    color: '#6c757d',
+  },
+  connectedIndicator: {
+    backgroundColor: '#28a745',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  connectedText: {
+    color: 'white',
+    fontSize: 12,
+    fontWeight: 'bold',
+  },
+
+  // Signal Container
+  signalContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  signalStrength: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    marginLeft: 8,
+    height: 12,
+  },
+  signalBar: {
+    width: 3,
+    marginHorizontal: 1,
+    borderRadius: 1,
+  },
+  signalBarActive: {
+    backgroundColor: '#28a745',
+  },
+  signalBarInactive: {
+    backgroundColor: '#e0e0e0',
+  },
+
+  // Connected Device Information
+  connectedDeviceInfo: {
+    flexDirection: 'row',
+    marginBottom: 8,
+  },
+  deviceInfoLabel: {
+    width: 70,
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  deviceInfoValue: {
+    flex: 1,
+    color: '#333',
+  },
+
+  // Firmware Section
+  firmwareSection: {
+    marginTop: 16,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#e0e0e0',
+  },
+  firmwareSectionTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginBottom: 16,
+    color: '#0A2463',
+  },
+  progressContainer: {
+    marginBottom: 16,
+  },
+  progressText: {
+    textAlign: 'center',
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginBottom: 8,
+    color: '#333',
+  },
+  progressBar: {
+    height: 12,
+    backgroundColor: '#e0e0e0',
+    borderRadius: 6,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: '#28a745',
+  },
+  actionButtons: {
+    flexDirection: 'row',
+  },
+});
+
+export default HomeScreen;
