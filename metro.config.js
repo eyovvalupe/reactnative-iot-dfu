@@ -6,6 +6,28 @@ const { getDefaultConfig, mergeConfig } = require('@react-native/metro-config');
  *
  * @type {import('@react-native/metro-config').MetroConfig}
  */
-const config = {};
 
-module.exports = mergeConfig(getDefaultConfig(__dirname), config);
+const defaultConfig = getDefaultConfig(__dirname);
+
+const config = {
+    resolver: {
+        assetExts: [
+            // Keep default extensions
+            ...defaultConfig.resolver.assetExts,
+            // Add your custom ones
+            'bin',
+            'png',
+            'jpg',
+            'jpeg',
+            'gif',
+            'webp',
+            'svg',
+            'ttf',
+            'otf',
+            'woff',
+            'woff2',
+        ],
+    },
+};
+
+module.exports = mergeConfig(defaultConfig, config);
