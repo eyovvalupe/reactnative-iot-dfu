@@ -280,6 +280,7 @@ const HomeScreen = () => {
       </TouchableOpacity>
     );
   };
+
   // Render the device list header
   const renderListHeader = () => (
     <View style={styles.listContent}>
@@ -305,7 +306,7 @@ const HomeScreen = () => {
         <View style={styles.controlRow}>
           <TouchableOpacity
             style={[styles.primaryButton, (isScanning || isUpdating) && styles.disabledButton]}
-            onPress={() => { }}
+            onPress={startScan}
             disabled={isScanning || isUpdating}
           >
             <Text style={styles.buttonText}>
@@ -317,7 +318,7 @@ const HomeScreen = () => {
           {isScanning && (
             <TouchableOpacity
               style={styles.secondaryButton}
-              onPress={() => { }}
+              onPress={stopScan}
             >
               <Text style={styles.buttonText}>Stop</Text>
             </TouchableOpacity>
