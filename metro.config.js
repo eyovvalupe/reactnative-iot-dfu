@@ -1,4 +1,5 @@
 const { getDefaultConfig, mergeConfig } = require('@react-native/metro-config');
+const path = require('path');
 
 /**
  * Metro configuration
@@ -27,6 +28,15 @@ const config = {
             'woff',
             'woff2',
         ],
+        extraNodeModules: {
+            'navigation': path.resolve(__dirname, './src/navigation'),
+            'hooks': path.resolve(__dirname, './src/hooks'),
+            'screens': path.resolve(__dirname, './src/screens'),
+            'services': path.resolve(__dirname, './src/services'),
+            'types': path.resolve(__dirname, './src/types'),
+            'constants': path.resolve(__dirname, './src/constants'),
+            'assets': path.resolve(__dirname, './src/assets'),
+        },
     },
 };
 

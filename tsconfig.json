@@ -4,7 +4,14 @@
     "jsx": "react-native",
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./*"]
+      "@/*": ["./*"],
+      "hooks/*": ["src/hooks/*"],
+      "screens/*": ["src/screens/*"],
+      "services/*": ["src/services/*"],
+      "types/*": ["src/types/*"],
+      "constants/*": ["src/constants/*"],
+      "navigation/*": ["src/navigation/*"],
+      "assets/*": ["src/assets/*"],
     }
   }
 }
