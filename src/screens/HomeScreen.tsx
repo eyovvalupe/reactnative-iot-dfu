@@ -1,5 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   View,
   Text,
@@ -11,6 +11,8 @@ import {
 } from 'react-native';
 import { Device } from 'react-native-ble-plx';
 import { BleService } from 'services/ble-plx-service';
+import { NordicDFU, DFUEmitter } from '@circularing/react-native-nordic-dfu';
+
 
 const HomeScreen = () => {
   const [device, setDevice] = useState<Device | null>(null);
@@ -239,6 +241,158 @@ const HomeScreen = () => {
     }
   };
 
+  // Disconnect from device
+  const disconnectFromDevice = async () => {
+    if (!device) return;
+
+    try {
+      await BleService.disconnectDevice(device);
+      setDevice(null);
+      Alert.alert('Disconnected', 'Device has been disconnected.');
+    } catch (error) {
+      console.error('Disconnect error:', error);
+      Alert.alert('Disconnect Failed', 'Could not disconnect from the device.');
+    }
+  };
+
+  // Upload firmware to device using Nordic DFU
+  const uploadFirmware = async () => {
+    if (!device) {
+      Alert.alert('No Device Connected', 'Please connect to a device first');
+      return;
+    }
+
+    let progressListener: any = null;
+    let stateListener: any = null;
+
+    try {
+      setIsUpdating(true);
+      setPercentage(0);
+
+      // Load firmware asset
+      console.log('Step 1: Loading firmware asset (f.bin)...');
+      const firmwarePath = require('../assets/f.bin');
+      const asset = { localUri: firmwarePath };
+
+      if (!asset) {
+        throw new Error('Failed to load asset object');
+      }
+
+      if (!asset.localUri) {
+        throw new Error('Asset localUri is null or undefined');
+      }
+
+      console.log('Step 2: Asset loaded successfully');
+      console.log('Asset localUri:', asset.localUri);
+
+      // Set up DFU event listeners
+      console.log('Step 3: Setting up DFU event listeners...');
+
+      // Listen for DFU progress updates
+      progressListener = DFUEmitter.addListener(
+        'DFUProgress',
+        (event: any) => {
+          const percent = event.percent || 0;
+          console.log(`DFU progress: ${percent}%`);
+          // Validate progress value
+          const validProgress = Math.max(0, Math.min(100, Math.round(percent)));
+          // Use setTimeout to ensure state update happens on main thread (fixes Android issue)
+          setTimeout(() => {
+            setPercentage(validProgress);
+          }, 0);
+        }
+      );
+
+      // Listen for DFU state changes
+      stateListener = DFUEmitter.addListener(
+        'DFUStateChanged',
+        (event: any) => {
+          const state = event.state || '';
+          console.log('DFU State:', state);
+
+          // Handle different states
+          switch (state) {
+            case 'CONNECTING':
+              console.log('🔗 Connecting to device...');
+              break;
+            case 'STARTING':
+              console.log('🚀 Starting DFU process...');
+              break;
+            case 'ENABLLING_DFU_MODE':
+              console.log('⚙️ Enabling DFU mode...');
+              break;
+            case 'UPLOADING':
+              console.log('📤 Uploading firmware...');
+              break;
+            case 'VALIDATING':
+              console.log('✓ Validating firmware...');
+              break;
+            case 'ACTIVATING':
+              console.log('🔄 Activating new firmware...');
+              break;
+            case 'COMPLETED':
+              console.log('🎉 DFU completed successfully!');
+              break;
+            case 'ABORTED':
+              console.log('❌ DFU aborted');
+              break;
+            default:
+              console.log(`📱 State: ${state}`);
+          }
+        }
+      );
+
+      // Start the DFU process
+      console.log('Step 4: Starting Nordic DFU firmware update...');
+      console.log('Device ID:', device.id);
+      console.log('Firmware URI:', asset.localUri);
+
+      await NordicDFU.startDFU({
+        deviceAddress: device.id,
+        deviceName: device.name || device.localName || 'Unknown Device',
+        filePath: asset.localUri,
+      });
+
+      console.log('Step 5: Nordic DFU update completed successfully');
+      setPercentage(100);
+      Alert.alert('Update Complete', 'Device firmware has been updated successfully');
+
+      // Disconnect and clean up
+      try {
+        await BleService.disconnectDevice(device);
+        setDevice(null);
+      } catch (error) {
+        console.error('Disconnect error:', error);
+        Alert.alert('Disconnect Failed', 'Could not disconnect from the device.');
+      }
+    } catch (error) {
+      console.error('Nordic DFU update error:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+
+      if (errorMessage.toLowerCase().includes('timeout') || errorMessage.toLowerCase().includes('connection')) {
+        Alert.alert(
+          'Upload May Have Succeeded',
+          'The firmware upload may have completed successfully but the device disconnected during reboot. Please check if your device is running the new firmware version.',
+          [
+            { text: 'OK', style: 'default' }
+          ]
+        );
+      } else {
+        Alert.alert('Update Failed', `Failed to update device firmware: ${errorMessage}`);
+      }
+    } finally {
+      // Clean up listeners
+      if (progressListener) {
+        progressListener.remove();
+      }
+      if (stateListener) {
+        stateListener.remove();
+      }
+      setIsUpdating(false);
+    }
+  };
+
+
   // Render device item for the list
   const renderDeviceItem = ({ item }: { item: Device }) => {
     // Calculate signal strength level (0-4)
@@ -386,7 +540,7 @@ const HomeScreen = () => {
           <View style={styles.actionButtons}>
             <TouchableOpacity
               style={[styles.primaryButton, isUpdating && styles.disabledButton]}
-              onPress={() => { }}
+              onPress={uploadFirmware}
               disabled={isUpdating}
             >
               <Text style={styles.buttonText}>
@@ -397,7 +551,7 @@ const HomeScreen = () => {
 
             <TouchableOpacity
               style={[styles.dangerButton, isUpdating && styles.disabledButton]}
-              onPress={() => { }}
+              onPress={disconnectFromDevice}
               disabled={isUpdating}
             >
               <Text style={styles.buttonText}>Disconnect</Text>
