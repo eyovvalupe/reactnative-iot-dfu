@@ -13,7 +13,6 @@ import { Device } from 'react-native-ble-plx';
 import { BleService } from 'services/ble-plx-service';
 import { NordicDFU, DFUEmitter } from '@circularing/react-native-nordic-dfu';
 
-
 const HomeScreen = () => {
   const [device, setDevice] = useState<Device | null>(null);
   const [percentage, setPercentage] = useState(0);

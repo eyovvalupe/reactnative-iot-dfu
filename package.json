@@ -1,5 +1,5 @@
 {
-  "name": "IotDfu",
+  "name": "iot-dfu",
   "version": "0.0.1",
   "private": true,
   "scripts": {
