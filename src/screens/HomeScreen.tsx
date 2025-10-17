@@ -347,7 +347,7 @@ const HomeScreen = () => {
       console.log('Firmware URI:', asset.localUri);
 
       await NordicDFU.startDFU({
-        deviceAddress: device.id,
+        deviceAddress: String(device.id),
         deviceName: device.name || device.localName || 'Unknown Device',
         filePath: asset.localUri,
       });
