@@ -1,9 +1,8 @@
-# Resolve react_native_pods.rb with node to allow for hoisting
-require Pod::Executable.execute_command('node', ['-p',
-  'require.resolve(
-    "react-native/scripts/react_native_pods.rb",
-    {paths: [process.argv[1]]},
-  )', __dir__]).strip
+# Use the CocoaPods CDN (faster, no repo cloning)
+source 'https://cdn.cocoapods.org/'
+
+# Directly require the RN CocoaPods helpers
+require_relative '../node_modules/react-native/scripts/react_native_pods'
 
 platform :ios, min_ios_version_supported
 prepare_react_native_project!
@@ -20,18 +19,21 @@ target 'IotDfu' do
   use_react_native!(
     :path => config[:reactNativePath],
     # An absolute path to your application root.
-    :app_path => "#{Pod::Config.instance.installation_root}/.."
+    :app_path => "#{Pod::Config.instance.installation_root}/..",
+    :fabric_enabled => false,
+    :hermes_enabled => true
   )
 
-  # Explicitly add Nordic DFU pod
-  pod 'NordicDFU', '~> 4.13.0'
+  # Ensure RNWorklets is found for Reanimated v3+
+  # pod 'RNWorklets', :path => '../node_modules/react-native-worklets'
 
   post_install do |installer|
     react_native_post_install(
       installer,
       config[:reactNativePath],
-      :mac_catalyst_enabled => false,
+      :mac_catalyst_enabled => false
       # :ccache_enabled => true
     )
   end
 end
+
