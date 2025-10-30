@@ -2,6 +2,7 @@ import UIKit
 import React
 import React_RCTAppDelegate
 import ReactAppDependencyProvider
+import RNNordicDfu
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -28,6 +29,18 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
       in: window,
       launchOptions: launchOptions
     )
+
+     RNNordicDfu.setCentralManagerGetter {
+      return CBCentralManager(delegate: nil, queue: DispatchQueue.global(qos: .background))
+    }
+
+    RNNordicDfu.setOnDFUComplete {
+      print("onDFUComplete")
+    }
+
+    RNNordicDfu.setOnDFUError {
+      print("onDFUError")
+    }
 
     return true
   }
