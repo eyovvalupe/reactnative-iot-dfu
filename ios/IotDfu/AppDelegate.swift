@@ -30,7 +30,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
       launchOptions: launchOptions
     )
 
-     RNNordicDfu.setCentralManagerGetter {
+    RNNordicDfu.setCentralManagerGetter {
       return CBCentralManager(delegate: nil, queue: DispatchQueue.global(qos: .background))
     }
 

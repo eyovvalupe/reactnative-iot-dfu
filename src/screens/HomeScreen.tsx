@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { Device } from 'react-native-ble-plx';
 import { BleService } from 'services/ble-plx-service';
-import { NordicDFU, DFUEmitter } from '@circularing/react-native-nordic-dfu';
+import { NordicDFU, DFUEmitter } from 'react-native-nordic-dfu';
 
 const HomeScreen = () => {
   const [device, setDevice] = useState<Device | null>(null);
@@ -270,19 +270,20 @@ const HomeScreen = () => {
 
       // Load firmware asset
       console.log('Step 1: Loading firmware asset (f.bin)...');
-      const firmwarePath = require('../assets/f.bin');
-      const asset = { localUri: firmwarePath };
+      let firmwarePath: string;
 
-      if (!asset) {
-        throw new Error('Failed to load asset object');
+      try {
+        firmwarePath = require('../assets/f.bin');
+      } catch (error) {
+        throw new Error('Failed to load firmware asset. Make sure f.bin exists in src/assets/');
       }
 
-      if (!asset.localUri) {
-        throw new Error('Asset localUri is null or undefined');
+      if (!firmwarePath) {
+        throw new Error('Firmware path is null or undefined');
       }
 
       console.log('Step 2: Asset loaded successfully');
-      console.log('Asset localUri:', asset.localUri);
+      console.log('Firmware path:', firmwarePath);
 
       // Set up DFU event listeners
       console.log('Step 3: Setting up DFU event listeners...');
@@ -314,25 +315,25 @@ const HomeScreen = () => {
             case 'CONNECTING':
               console.log('🔗 Connecting to device...');
               break;
-            case 'STARTING':
+            case 'DFU_PROCESS_STARTING':
               console.log('🚀 Starting DFU process...');
               break;
-            case 'ENABLLING_DFU_MODE':
+            case 'ENABLING_DFU_MODE':
               console.log('⚙️ Enabling DFU mode...');
               break;
-            case 'UPLOADING':
+            case 'DFU_STATE_UPLOADING':
               console.log('📤 Uploading firmware...');
               break;
-            case 'VALIDATING':
+            case 'FIRMWARE_VALIDATING':
               console.log('✓ Validating firmware...');
               break;
-            case 'ACTIVATING':
-              console.log('🔄 Activating new firmware...');
+            case 'DEVICE_DISCONNECTING':
+              console.log('🔄 Device disconnecting...');
               break;
-            case 'COMPLETED':
+            case 'DFU_COMPLETED':
               console.log('🎉 DFU completed successfully!');
               break;
-            case 'ABORTED':
+            case 'DFU_ABORTED':
               console.log('❌ DFU aborted');
               break;
             default:
@@ -344,12 +345,12 @@ const HomeScreen = () => {
       // Start the DFU process
       console.log('Step 4: Starting Nordic DFU firmware update...');
       console.log('Device ID:', device.id);
-      console.log('Firmware URI:', asset.localUri);
+      console.log('Firmware path:', firmwarePath);
 
       await NordicDFU.startDFU({
         deviceAddress: String(device.id),
         deviceName: device.name || device.localName || 'Unknown Device',
-        filePath: asset.localUri,
+        filePath: firmwarePath,
       });
 
       console.log('Step 5: Nordic DFU update completed successfully');
@@ -387,6 +388,9 @@ const HomeScreen = () => {
       if (stateListener) {
         stateListener.remove();
       }
+      // Remove all DFU listeners to ensure clean state
+      DFUEmitter.removeAllListeners('DFUProgress');
+      DFUEmitter.removeAllListeners('DFUStateChanged');
       setIsUpdating(false);
     }
   };
